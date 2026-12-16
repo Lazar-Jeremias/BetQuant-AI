@@ -45,8 +45,11 @@ const NAV_ITEMS = [
   { id: 'admin', label: '12. Admin Panel & Daemon', icon: Shield },
 ];
 
+const SIMPLE_NAV_IDS = new Set(['betway', 'overview', 'admin']);
+
 export const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState('betway');
+  const [simpleMode, setSimpleMode] = useState(true);
   const [overview, setOverview] = useState<DashboardOverview | null>(null);
   const [selectedMatchId, setSelectedMatchId] = useState<string | null>(null);
   const [wsConnected, setWsConnected] = useState(false);
@@ -115,8 +118,17 @@ export const App: React.FC = () => {
           </div>
         </div>
 
+        <div className="px-3 pt-3">
+          <button
+            onClick={() => setSimpleMode(!simpleMode)}
+            className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-[11px] font-bold text-cyan-300 hover:bg-slate-800"
+          >
+            {simpleMode ? 'Modo Simples Ativo (Ver Todos 12 Menus)' : 'Voltar ao Modo Simples (3 Menus)'}
+          </button>
+        </div>
+
         <nav className="flex-1 space-y-1 p-3">
-          {NAV_ITEMS.map((item) => {
+          {NAV_ITEMS.filter((it) => !simpleMode || SIMPLE_NAV_IDS.has(it.id)).map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
             return (

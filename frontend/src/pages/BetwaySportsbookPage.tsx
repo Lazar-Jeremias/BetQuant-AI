@@ -19,6 +19,7 @@ import type {
   BetwayCatalogResponse,
   BetwayQuoteOverlay,
   SmartCrossedTicket,
+  TopWinnerItem,
 } from '../types/api';
 
 interface SlipItem {
@@ -45,6 +46,7 @@ export const BetwaySportsbookPage: React.FC<Props> = ({ onSelectMatch }) => {
   const [stakeMzn, setStakeMzn] = useState<number>(500);
   const [slipFeedback, setSlipFeedback] = useState('');
   const [smartTickets, setSmartTickets] = useState<SmartCrossedTicket[]>([]);
+  const [top5Winners, setTop5Winners] = useState<TopWinnerItem[]>([]);
   const [showSmartTickets, setShowSmartTickets] = useState(true);
   const [ticketsMsg, setTicketsMsg] = useState('');
 
@@ -63,6 +65,7 @@ export const BetwaySportsbookPage: React.FC<Props> = ({ onSelectMatch }) => {
       ]);
       setCatalog(res);
       setSmartTickets(tkRes.tickets);
+      setTop5Winners(tkRes.top5_winners || []);
     } finally {
       setLoading(false);
     }
@@ -353,10 +356,10 @@ export const BetwaySportsbookPage: React.FC<Props> = ({ onSelectMatch }) => {
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3.5">
             <div>
               <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-emerald-400">
-                <Sparkles className="h-4 w-4" /> Gerador Automático Multi-Agente • Matriz de 3 Bilhetes Cruzados
+                <Sparkles className="h-4 w-4" /> Top 5 Potenciais Vencedores Reais → Cruzados em 3 Bilhetes Prontos
               </div>
               <p className="mt-0.5 text-xs text-slate-300">
-                Os 12 agentes analisaram as probabilidades reais e cruzaram <strong>3 bilhetes complementares</strong> (Maior Probabilidade, Equilíbrio e Máximo +EV). Clica em <strong>Carregar no Boletim</strong> para abrir na Betway MZ ou <strong>Apostar todos em Paper MZN</strong>.
+                A IA escolheu os <strong>5 favoritos mais fortes da Betway Moçambique</strong> (sem jogos virtuais) e dividiu-os em <strong>3 bilhetes cruzados</strong> para não perderes tudo se 1 equipa falhar.
               </p>
             </div>
             <button
@@ -364,9 +367,39 @@ export const BetwaySportsbookPage: React.FC<Props> = ({ onSelectMatch }) => {
               onClick={handleExecuteAllThreeTickets}
               className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-extrabold text-white shadow hover:bg-emerald-500"
             >
-              <Zap className="h-3.5 w-3.5" /> Executar os 3 Bilhetes (Paper MZN)
+              <Zap className="h-3.5 w-3.5" /> Fazer as 3 Apostas no Sistema (MZN)
             </button>
           </div>
+
+          {top5Winners.length > 0 && (
+            <div className="mt-3.5 grid gap-2 sm:grid-cols-5">
+              {top5Winners.map((w) => (
+                <a
+                  key={w.match_id}
+                  href={w.deeplink_url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="rounded-xl border border-emerald-500/30 bg-slate-950/80 p-2.5 text-xs transition hover:border-emerald-400"
+                >
+                  <div className="flex items-center justify-between font-mono text-[10px]">
+                    <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 font-bold text-emerald-300">
+                      VENCEDOR #{w.rank}
+                    </span>
+                    <span className="font-bold text-amber-300">Odd {w.decimal_odds.toFixed(2)}</span>
+                  </div>
+                  <div className="mt-1.5 truncate font-extrabold text-white">
+                    Vitória: {w.winner_name}
+                  </div>
+                  <div className="truncate text-[10px] text-slate-400">
+                    {w.home_team} vs {w.away_team}
+                  </div>
+                  <div className="mt-1 text-[10px] font-semibold text-cyan-300">
+                    Chance IA: {w.probability_pct}% • Abrir ↗
+                  </div>
+                </a>
+              ))}
+            </div>
+          )}
 
           {ticketsMsg && (
             <div className="mt-3 rounded-xl border border-emerald-500/30 bg-emerald-500/15 px-3.5 py-2 text-xs font-semibold text-emerald-300">

@@ -8,6 +8,7 @@ import type {
   FixtureItem,
   PredictionReport,
   SmartCrossedTicket,
+  TopWinnerItem,
   ValueOpportunity,
 } from '../types/api';
 import {
@@ -59,21 +60,25 @@ export const api = {
   getSmartCrossedTickets: async (): Promise<{
     currency: string;
     bankroll: number;
+    top5_winners?: TopWinnerItem[];
     tickets: SmartCrossedTicket[];
   }> => {
     try {
       return await request<{
         currency: string;
         bankroll: number;
+        top5_winners?: TopWinnerItem[];
         tickets: SmartCrossedTicket[];
       }>('/api/betway/smart-tickets');
     } catch {
       const evs = await getStandaloneBetwayEvents();
       const cfg = saveLocalConfig({});
+      const built = buildCrossedTicketsFromEvents(evs, cfg.current_bankroll, cfg.currency);
       return {
         currency: cfg.currency,
         bankroll: cfg.current_bankroll,
-        tickets: buildCrossedTicketsFromEvents(evs, cfg.current_bankroll, cfg.currency),
+        top5_winners: built.top5_winners,
+        tickets: built.tickets,
       };
     }
   },

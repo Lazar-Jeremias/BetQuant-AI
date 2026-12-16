@@ -367,7 +367,21 @@ export interface BetwayCatalogResponse {
   events: BetwayCatalogEvent[];
 }
 
+export interface TopWinnerItem {
+  rank: number;
+  match_id: string;
+  home_team: string;
+  away_team: string;
+  competition: string;
+  selection: string;
+  winner_name: string;
+  decimal_odds: number;
+  probability_pct: number;
+  deeplink_url: string;
+}
+
 export interface SmartTicketLeg {
+  rank?: number;
   match_id: string;
   home_team: string;
   away_team: string;

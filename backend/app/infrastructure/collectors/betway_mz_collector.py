@@ -190,6 +190,10 @@ class BetwayMozambiquePublicCollector:
         for ev in events:
             if not ev.get("shouldDisplay", True):
                 continue
+            region_low = str(ev.get("region") or "").lower()
+            league_low = str(ev.get("league") or "").lower()
+            if "esoccer" in region_low or "esoccer" in league_low or "simulated" in league_low:
+                continue
             ev_id = int(ev.get("eventId", 0))
             if not ev_id:
                 continue

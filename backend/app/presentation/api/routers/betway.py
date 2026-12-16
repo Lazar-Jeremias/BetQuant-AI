@@ -164,10 +164,10 @@ async def get_betway_catalog(
 @router.get("/smart-tickets")
 async def get_smart_crossed_tickets(db: Session = Depends(get_db)) -> dict[str, Any]:
     """
-    Generate 3 crossed multi-bet tickets from live Betway MZ markets:
-    1. High Probability Anchor Ticket (highest calibrated win probability)
-    2. Balanced Probability + Value Cross Ticket
-    3. Maximum Mathematical Edge (+EV) Cross Ticket
+    Select Top 5 Real Potential Winners on Betway MZ and cross them into 3 Ready Tickets:
+    - Ticket 1: Top 3 Strongest Favorites (#1 + #2 + #3)
+    - Ticket 2: Crossed Combo A (#1 + #2 + #4 + #5)
+    - Ticket 3: Crossed Combo B (#1 + #3 + #4 + #5)
     """
     cat = await get_betway_catalog(
         feed="ALL",
@@ -184,72 +184,48 @@ async def get_smart_crossed_tickets(db: Session = Depends(get_db)) -> dict[str, 
     candidates: list[dict[str, Any]] = []
     for ev in cat["events"]:
         if ev.get("status") == "LIVE":
-            continue  # Prefer pre-match markets with stable liquidity for multi-tickets
+            continue
+        reg_low = str(ev.get("country") or "").lower()
+        comp_low = str(ev.get("competition") or "").lower()
+        if "esoccer" in reg_low or "esoccer" in comp_low or "(" in str(ev.get("home_team") or ""):
+            continue
         valid_q = [
             q
             for q in (ev.get("quotes") or [])
-            if 1.18 <= float(q.get("decimal_odds", 0)) <= 4.80 and q.get("model_probability")
+            if q.get("market") in ("1X2", "MONEYLINE")
+            and 1.14 <= float(q.get("decimal_odds", 0)) <= 2.15
         ]
         if not valid_q:
             continue
-        best_prob_q = max(valid_q, key=lambda x: float(x.get("model_probability") or 0))
-        best_ev_q = max(valid_q, key=lambda x: float(x.get("expected_value") or -1))
-        candidates.append({"event": ev, "prob_q": best_prob_q, "ev_q": best_ev_q})
+        best_q = min(valid_q, key=lambda x: float(x.get("decimal_odds", 99)))
+        prob = float(best_q.get("model_probability") or best_q.get("implied_probability") or (1.0 / float(best_q["decimal_odds"])))
+        is_highlight = 0.08 if "Highlights" in str(ev.get("source") or "") else 0.0
+        candidates.append({"score": prob + is_highlight, "prob": prob, "event": ev, "quote": best_q})
 
-    by_prob = sorted(
-        candidates,
-        key=lambda c: float(c["prob_q"].get("model_probability") or 0),
-        reverse=True,
-    )
-    by_balanced = sorted(
-        candidates,
-        key=lambda c: (
-            0.65 * float(c["prob_q"].get("model_probability") or 0)
-            + 0.35 * max(-0.2, float(c["ev_q"].get("expected_value") or 0))
-        ),
-        reverse=True,
-    )
-    by_ev = sorted(
-        candidates,
-        key=lambda c: float(c["ev_q"].get("expected_value") or -1),
-        reverse=True,
-    )
+    candidates.sort(key=lambda c: c["score"], reverse=True)
+    top5 = candidates[:5]
 
-    def _build_ticket(
+    def _make_crossed_ticket(
         ticket_id: str,
         title: str,
         strategy: str,
-        pool: list[dict[str, Any]],
-        quote_key: str,
+        indices: list[int],
         stake_pct: float,
-        exclude_ids: set[str],
     ) -> dict[str, Any]:
-        chosen = []
-        for item in pool:
-            mid = item["event"]["match_id"]
-            if mid in exclude_ids and len(pool) > 5:
-                continue
-            chosen.append((item["event"], item[quote_key]))
-            if len(chosen) == 3:
-                break
-        if len(chosen) < 3:
-            for item in pool:
-                mid = item["event"]["match_id"]
-                if all(mid != e["match_id"] for e, _ in chosen):
-                    chosen.append((item["event"], item[quote_key]))
-                if len(chosen) == 3:
-                    break
-
+        picked = [top5[i] for i in indices if i < len(top5)]
         comb_odds = 1.0
         comb_prob = 1.0
         legs = []
-        for e_obj, q_obj in chosen:
+        for idx_rank, item in zip(indices, picked):
+            e_obj = item["event"]
+            q_obj = item["quote"]
             odd = float(q_obj["decimal_odds"])
-            prob = float(q_obj.get("model_probability") or q_obj.get("implied_probability") or (1.0 / odd))
+            prob = float(item["prob"])
             comb_odds *= odd
             comb_prob *= prob
             legs.append(
                 {
+                    "rank": idx_rank + 1,
                     "match_id": e_obj["match_id"],
                     "home_team": e_obj["home_team"],
                     "away_team": e_obj["away_team"],
@@ -264,8 +240,7 @@ async def get_smart_crossed_tickets(db: Session = Depends(get_db)) -> dict[str, 
                     "deeplink_url": q_obj.get("deeplink_url"),
                 }
             )
-
-        stake = round(bankroll * stake_pct, 0)
+        stake = max(100.0, round(bankroll * stake_pct, 0))
         return {
             "ticket_id": ticket_id,
             "title": title,
@@ -280,39 +255,52 @@ async def get_smart_crossed_tickets(db: Session = Depends(get_db)) -> dict[str, 
             "legs": legs,
         }
 
-    t1 = _build_ticket(
-        "TICKET_HIGH_PROB",
-        "Bilhete 1 — Maior Probabilidade (Conservador)",
-        "Seleciona os 3 jogos com maior probabilidade matemática calibrada e menor variância.",
-        by_prob,
-        "prob_q",
+    top5_summary = [
+        {
+            "rank": i + 1,
+            "match_id": c["event"]["match_id"],
+            "home_team": c["event"]["home_team"],
+            "away_team": c["event"]["away_team"],
+            "competition": c["event"]["competition"],
+            "selection": c["quote"]["selection"],
+            "winner_name": (
+                c["event"]["home_team"]
+                if c["quote"]["selection"] == "HOME"
+                else (c["event"]["away_team"] if c["quote"]["selection"] == "AWAY" else "Empate")
+            ),
+            "decimal_odds": round(float(c["quote"]["decimal_odds"]), 2),
+            "probability_pct": round(float(c["prob"]) * 100.0, 1),
+            "deeplink_url": c["quote"].get("deeplink_url"),
+        }
+        for i, c in enumerate(top5)
+    ]
+
+    t1 = _make_crossed_ticket(
+        "TICKET_1_BASE",
+        "Bilhete 1 — Mais Seguro (Vencedores #1 + #2 + #3)",
+        "Junta os 3 favoritos mais fortes do Top 5. Maior probabilidade de bater.",
+        [0, 1, 2],
         0.02,
-        set(),
     )
-    used_t1 = {lg["match_id"] for lg in t1["legs"][:2]}
-    t2 = _build_ticket(
-        "TICKET_BALANCED_CROSS",
-        "Bilhete 2 — Cruzamento Equilibrado (Probabilidade + Valor)",
-        "Cruza âncora estatística com seleções de odd intermédia e boa relação risco/retorno.",
-        by_balanced,
-        "prob_q",
+    t2 = _make_crossed_ticket(
+        "TICKET_2_CROSS_A",
+        "Bilhete 2 — Cruzado A (Vencedores #1 + #2 + #4 + #5)",
+        "Protege caso o Jogo #3 falhe, multiplicando a odd com os Jogos #4 e #5.",
+        [0, 1, 3, 4],
         0.015,
-        used_t1,
     )
-    used_t2 = {lg["match_id"] for lg in t2["legs"][:2]}
-    t3 = _build_ticket(
-        "TICKET_MAX_EV",
-        "Bilhete 3 — Máxima Vantagem Matemática (+EV Alpha)",
-        "Cruza as 3 cotações onde a odd da Betway MZ paga acima do risco estimado pelos 12 agentes.",
-        by_ev,
-        "ev_q",
-        0.01,
-        used_t2,
+    t3 = _make_crossed_ticket(
+        "TICKET_3_CROSS_B",
+        "Bilhete 3 — Cruzado B (Vencedores #1 + #3 + #4 + #5)",
+        "Protege caso o Jogo #2 falhe, cruzando o favorito #1 com #3, #4 e #5.",
+        [0, 2, 3, 4],
+        0.015,
     )
 
     return {
         "currency": currency,
         "bankroll": bankroll,
+        "top5_winners": top5_summary,
         "tickets": [t1, t2, t3],
     }
 
