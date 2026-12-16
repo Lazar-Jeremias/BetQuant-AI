@@ -466,7 +466,7 @@ class AutonomousWorkflowService:
                 )
             )
             .order_by(MatchORM.kickoff_utc.asc())
-            .limit(80)
+            .limit(220)
             .all()
         )
 

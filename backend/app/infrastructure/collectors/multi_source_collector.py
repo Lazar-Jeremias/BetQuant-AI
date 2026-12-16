@@ -38,6 +38,10 @@ from app.domain.entities.models import (
 from app.domain.ports.interfaces import SportsDataCollectorPort
 from app.domain.services.quantitative_engine import american_to_decimal
 from app.domain.services.backtesting_engine import HistoricalMatchSample
+from app.infrastructure.collectors.betway_mz_collector import (
+    BetwayMozambiquePublicCollector,
+    _normalize_team_key,
+)
 
 
 ESPN_LEAGUES: list[tuple[str, str, str, str, SportType]] = [
@@ -61,8 +65,16 @@ class MultiSourceSportsCollector(SportsDataCollectorPort):
     def __init__(self) -> None:
         self.settings = get_settings()
         self._semaphore = asyncio.Semaphore(4)  # Respectful rate limiting
+        self.betway_collector = BetwayMozambiquePublicCollector()
         self.source_health: dict[str, dict[str, Any]] = {
-            "ESPN Multi-Sport Public API": {"status": "IDLE", "records": 0, "latency_ms": 0.0, "last_sync": None, "notes": "Fixtures, standings & market odds"},
+            "Betway Moçambique Live Feed (betway.co.mz)": {
+                "status": "IDLE",
+                "records": 0,
+                "latency_ms": 0.0,
+                "last_sync": None,
+                "notes": "Real-time LiveInPlay, Highlights & Upcoming public BetBook feed (MZ)",
+            },
+            "ESPN Multi-Sport Public API": {"status": "IDLE", "records": 0, "latency_ms": 0.0, "last_sync": None, "notes": "League standings, Elo stats & multi-sport scores"},
             "OpenLigaDB Public API": {"status": "IDLE", "records": 0, "latency_ms": 0.0, "last_sync": None, "notes": "Historical & European match results"},
             "Football-Data.org API": {
                 "status": "CONFIGURED" if self.settings.football_data_api_key else "API_KEY_OPTIONAL",
@@ -77,13 +89,6 @@ class MultiSourceSportsCollector(SportsDataCollectorPort):
                 "latency_ms": 0.0,
                 "last_sync": None,
                 "notes": "Set THE_ODDS_API_KEY in .env for multi-bookie feeds",
-            },
-            "Betway Mozambique Reference": {
-                "status": "ACTIVE_MANUAL_AND_DEEPLINK",
-                "records": 0,
-                "latency_ms": 0.0,
-                "last_sync": None,
-                "notes": "Direct comparison & manual Betway MZ odds entry (no bot bypass)",
             },
         }
 
@@ -123,21 +128,64 @@ class MultiSourceSportsCollector(SportsDataCollectorPort):
                 else:
                     espn_errors += 1
 
-            matches = list(by_id.values())
+            espn_matches = list(by_id.values())
             elapsed = round((time.perf_counter() - t0) * 1000.0, 1)
             self.source_health["ESPN Multi-Sport Public API"] = {
-                "status": "HEALTHY" if matches else ("DEGRADED" if espn_errors else "EMPTY"),
-                "records": len(matches),
+                "status": "HEALTHY" if espn_matches else ("DEGRADED" if espn_errors else "EMPTY"),
+                "records": len(espn_matches),
                 "latency_ms": elapsed,
                 "last_sync": utc_now().isoformat(),
-                "notes": f"Synced {len(matches)} verified live/today/upcoming fixtures across {len(ESPN_LEAGUES)}+ competitions",
+                "notes": f"Synced {len(espn_matches)} standings & multi-sport events across {len(ESPN_LEAGUES)} leagues",
             }
+
+            # Build rich team statistics lookup from ESPN standings/fixtures to enrich Betway MZ games
+            team_stats_lookup: dict[str, TeamStatsSnapshot] = {}
+            for em in espn_matches:
+                if em.home_stats and em.home_stats.played > 0:
+                    team_stats_lookup[em.home_team.lower()] = em.home_stats
+                if em.away_stats and em.away_stats.played > 0:
+                    team_stats_lookup[em.away_team.lower()] = em.away_stats
+
+            # 3. Primary Bookmaker Source: Real-time Betway Mozambique public catalog (betway.co.mz)
+            t_bw = time.perf_counter()
+            betway_matches: list[MatchEntity] = []
+            try:
+                betway_matches = await self.betway_collector.fetch_betway_matches(
+                    standings_lookup=team_stats_lookup
+                )
+                bw_elapsed = round((time.perf_counter() - t_bw) * 1000.0, 1)
+                self.source_health["Betway Moçambique Live Feed (betway.co.mz)"] = {
+                    "status": "HEALTHY" if betway_matches else "EMPTY",
+                    "records": len(betway_matches),
+                    "latency_ms": bw_elapsed,
+                    "last_sync": utc_now().isoformat(),
+                    "notes": f"Live real-time BetBook sync: {len(betway_matches)} Betway MZ games & MZN decimal odds",
+                }
+            except Exception as exc:
+                self.source_health["Betway Moçambique Live Feed (betway.co.mz)"] = {
+                    "status": "DEGRADED",
+                    "records": 0,
+                    "latency_ms": round((time.perf_counter() - t_bw) * 1000.0, 1),
+                    "last_sync": utc_now().isoformat(),
+                    "notes": f"Fallback active ({type(exc).__name__})",
+                }
+
+            # Merge: Betway MZ matches are primary; add non-overlapping ESPN fixtures (e.g. NBA/completed games for auditing)
+            bw_pair_keys = {
+                (_normalize_team_key(bm.home_team), _normalize_team_key(bm.away_team))
+                for bm in betway_matches
+            }
+            merged: list[MatchEntity] = list(betway_matches)
+            for em in espn_matches:
+                pair = (_normalize_team_key(em.home_team), _normalize_team_key(em.away_team))
+                if pair not in bw_pair_keys or em.status == MatchStatus.FINISHED:
+                    merged.append(em)
 
             # Optional licensed The-Odds-API enrichment if key configured
             if self.settings.the_odds_api_key:
-                await self._enrich_from_the_odds_api(client, matches)
+                await self._enrich_from_the_odds_api(client, merged)
 
-        return matches
+        return merged
 
     async def fetch_historical_samples(self, days_back: int = 35) -> list[HistoricalMatchSample]:
         """

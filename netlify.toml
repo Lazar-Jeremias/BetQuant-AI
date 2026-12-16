@@ -1,0 +1,20 @@
+"$schema" = "https://open-api.netlify.com/netlify.schema.json"
+
+[build]
+  base = "frontend"
+  publish = "dist"
+  command = "npm run build"
+  environment = { NODE_VERSION = "22" }
+
+# Edge proxy for real-time public Betway Moçambique sportsbook catalog (specific rule first)
+[[redirects]]
+  from = "/betway-api/*"
+  to = "https://www.betway.co.mz/sportsapi/br/v1/:splat"
+  status = 200
+  force = true
+
+# SPA fallback rewrite
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200

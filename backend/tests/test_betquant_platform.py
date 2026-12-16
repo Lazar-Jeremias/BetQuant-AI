@@ -213,3 +213,8 @@ def test_fastapi_endpoints() -> None:
         adm = client.get("/api/admin/overview")
         assert adm.status_code == 200
         assert adm.json()["config"]["currency"] == "MZN"
+
+        bw = client.get("/api/betway/catalog")
+        assert bw.status_code == 200
+        assert bw.json()["bookmaker_name"] == "Betway Moçambique"
+

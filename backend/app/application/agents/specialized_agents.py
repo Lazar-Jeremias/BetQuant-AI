@@ -453,7 +453,11 @@ class MultiAgentOrchestrator:
         return summary, {"selections_evaluated": len(opps), "avg_overround_pct": avg_margin, "movers": movers}, [], []
 
     def _agent_value(self, board: AnalysisBlackboard) -> tuple[str, dict[str, Any], list[str], list[str]]:
-        pos_opps = [o for o in board.opportunities if o.is_positive_ev]
+        pos_opps = [
+            o
+            for o in board.opportunities
+            if o.is_positive_ev and 1.15 <= o.decimal_odds <= board.risk_policy.max_decimal_odds
+        ]
         warnings: list[str] = []
         if not pos_opps:
             board.best_opportunity = None

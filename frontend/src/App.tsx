@@ -12,6 +12,7 @@ import {
   Play,
   Radio,
   Shield,
+  Ticket,
   TrendingUp,
   Wifi,
 } from 'lucide-react';
@@ -19,6 +20,7 @@ import { MatchDetailModal } from './components/MatchDetailModal';
 import { AdminPanelPage } from './pages/AdminPanelPage';
 import { AgentControlPage } from './pages/AgentControlPage';
 import { BacktestPage } from './pages/BacktestPage';
+import { BetwaySportsbookPage } from './pages/BetwaySportsbookPage';
 import { FixturesPage } from './pages/FixturesPage';
 import { MathLabPage } from './pages/MathLabPage';
 import { OverviewPage } from './pages/OverviewPage';
@@ -29,21 +31,22 @@ import { api } from './services/apiClient';
 import type { DashboardOverview } from './types/api';
 
 const NAV_ITEMS = [
-  { id: 'overview', label: '1. Overview Executivo', icon: LayoutDashboard },
-  { id: 'live', label: '2. Live Matches', icon: Radio },
-  { id: 'today', label: "3. Today's Fixtures", icon: Calendar },
-  { id: 'week', label: '4. Weekly Fixtures', icon: CalendarDays },
-  { id: 'predictions', label: '5. AI Predictions', icon: BrainCircuit },
-  { id: 'value', label: '6. Value & Betway MZ', icon: TrendingUp },
-  { id: 'math', label: '7. Mathematical Lab', icon: Calculator },
-  { id: 'performance', label: '8. Historical Auditor', icon: Award },
-  { id: 'backtest', label: '9. Simulation Lab', icon: FlaskConical },
-  { id: 'agents', label: '10. Agent Control (12)', icon: Bot },
-  { id: 'admin', label: '11. Admin Panel & Daemon', icon: Shield },
+  { id: 'betway', label: '1. Betway MZ (Todos Jogos)', icon: Ticket },
+  { id: 'overview', label: '2. Overview Executivo', icon: LayoutDashboard },
+  { id: 'live', label: '3. Live Matches', icon: Radio },
+  { id: 'today', label: "4. Today's Fixtures", icon: Calendar },
+  { id: 'week', label: '5. Weekly Fixtures', icon: CalendarDays },
+  { id: 'predictions', label: '6. AI Predictions', icon: BrainCircuit },
+  { id: 'value', label: '7. Value & Odds Manual', icon: TrendingUp },
+  { id: 'math', label: '8. Mathematical Lab', icon: Calculator },
+  { id: 'performance', label: '9. Historical Auditor', icon: Award },
+  { id: 'backtest', label: '10. Simulation Lab', icon: FlaskConical },
+  { id: 'agents', label: '11. Agent Control (12)', icon: Bot },
+  { id: 'admin', label: '12. Admin Panel & Daemon', icon: Shield },
 ];
 
 export const App: React.FC = () => {
-  const [activeTab, setActiveTab] = useState('overview');
+  const [activeTab, setActiveTab] = useState('betway');
   const [overview, setOverview] = useState<DashboardOverview | null>(null);
   const [selectedMatchId, setSelectedMatchId] = useState<string | null>(null);
   const [wsConnected, setWsConnected] = useState(false);
@@ -195,6 +198,9 @@ export const App: React.FC = () => {
 
         {/* Page Body */}
         <main className="flex-1 p-6">
+          {activeTab === 'betway' && (
+            <BetwaySportsbookPage onSelectMatch={setSelectedMatchId} />
+          )}
           {activeTab === 'overview' && (
             <OverviewPage data={overview} onNavigate={(tab) => setActiveTab(tab)} />
           )}

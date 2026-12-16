@@ -20,6 +20,7 @@ from app.infrastructure.scheduler.watching_engine import watching_engine
 from app.presentation.api.routers import (
     admin,
     agents,
+    betway,
     dashboard,
     fixtures,
     intelligence,
@@ -57,6 +58,7 @@ app.add_middleware(
 )
 
 app.include_router(dashboard.router)
+app.include_router(betway.router)
 app.include_router(fixtures.router)
 app.include_router(intelligence.router)
 app.include_router(agents.router)

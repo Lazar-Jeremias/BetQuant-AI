@@ -305,3 +305,65 @@ export interface AuditLogItem {
   details: Record<string, unknown>;
   created_at: string;
 }
+
+export interface BetwayQuoteOverlay {
+  bookmaker: string;
+  market: string;
+  selection: string;
+  decimal_odds: number;
+  open_decimal_odds: number | null;
+  implied_probability: number;
+  source: string;
+  bookmaker_url: string;
+  outcome_id: string | null;
+  deeplink_url: string;
+  model_probability: number | null;
+  expected_value: number | null;
+  is_positive_ev: boolean;
+  recommended_stake_amount: number;
+  recommended_stake_pct: number;
+}
+
+export interface BetwayCatalogEvent {
+  match_id: string;
+  betway_event_id: string | null;
+  is_betway_direct: boolean;
+  sport: string;
+  competition: string;
+  country: string;
+  home_team: string;
+  away_team: string;
+  kickoff_utc: string;
+  status: string;
+  status_detail: string;
+  home_score: number | null;
+  away_score: number | null;
+  source: string;
+  quality_status: string;
+  quotes: BetwayQuoteOverlay[];
+  ai_overlay: {
+    recommendation_code: string;
+    headline: string;
+    consensus_confidence: number;
+    best_ev: number;
+    p_home_win: number;
+    p_draw: number;
+    p_away_win: number;
+    p_over_25: number;
+    p_btts_yes: number;
+    expected_home_score: number;
+    expected_away_score: number;
+  };
+}
+
+export interface BetwayCatalogResponse {
+  bookmaker_name: string;
+  bookmaker_base_url: string;
+  currency: string;
+  total_events: number;
+  betway_direct_events: number;
+  live_events: number;
+  leagues: Array<{ league: string; count: number }>;
+  events: BetwayCatalogEvent[];
+}
+

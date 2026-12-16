@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+import re
 from typing import Any
 
 import numpy as np
@@ -21,6 +22,7 @@ from scipy.stats import norm, poisson
 from app.domain.entities.models import (
     DataQualityStatus,
     MatchEntity,
+    MatchStatus,
     MathematicalPrediction,
     OddsQuote,
     RiskLevel,
@@ -196,6 +198,13 @@ class QuantitativeEngine:
         match: MatchEntity,
         league_avg: float,
     ) -> MathematicalPrediction:
+        has_independent_stats = bool(
+            match.home_stats
+            and match.away_stats
+            and match.home_stats.played >= 3
+            and match.away_stats.played >= 3
+        )
+
         home_att, home_def, w_home = self._estimate_team_strengths(match.home_stats, league_avg)
         away_att, away_def, w_away = self._estimate_team_strengths(match.away_stats, league_avg)
 
@@ -209,41 +218,82 @@ class QuantitativeEngine:
         lam = float(np.clip(base_h * home_att * away_def * form_h * h2h_h, 0.25, 4.20))
         mu = float(np.clip(base_a * away_att * home_def * form_a * h2h_a, 0.20, 3.80))
 
-        # Valid Dixon-Coles rho parameter (typically negative ~ -0.06 increasing 0-0 & 1-1 slightly)
-        rho = -0.065
-        min_rho = -min(1.0 / max(lam, 0.5), 1.0 / max(mu, 0.5)) * 0.75
+        # If independent seasonal table stats are unavailable, calibrate baseline intensity
+        # from Power-method de-vigged market prior so we never fabricate phantom edges on unknown teams
+        if not has_independent_stats and match.status != MatchStatus.LIVE:
+            oh = next((q.decimal_odds for q in match.odds_quotes if q.market == "1X2" and q.selection == "HOME"), None)
+            od = next((q.decimal_odds for q in match.odds_quotes if q.market == "1X2" and q.selection == "DRAW"), None)
+            oa = next((q.decimal_odds for q in match.odds_quotes if q.market == "1X2" and q.selection == "AWAY"), None)
+            if oh and od and oa:
+                fair_1x2, _ = strip_bookmaker_margin_power([oh, od, oa])
+                fh, fd, fa = fair_1x2[0], fair_1x2[1], fair_1x2[2]
+                tot_g = float(np.clip(2.90 - (fd - 0.25) * 3.0, 2.05, 3.45))
+                share_h = float(np.clip(fh / max(0.05, fh + fa), 0.20, 0.80))
+                lam = round(tot_g * share_h, 3)
+                mu = round(tot_g * (1.0 - share_h), 3)
+
+        # Live In-Play Score-Conditioned Remaining-Time Adjustment
+        is_live_scored = (
+            match.status == MatchStatus.LIVE
+            and match.home_score is not None
+            and match.away_score is not None
+        )
+        cur_h = int(match.home_score or 0) if is_live_scored else 0
+        cur_a = int(match.away_score or 0) if is_live_scored else 0
+        rem_fraction = 1.0
+        if is_live_scored:
+            min_match = re.search(r"(\d+)", match.status_detail or "")
+            minute = int(min_match.group(1)) if min_match else (45 if "half" in (match.status_detail or "").lower() else 50)
+            rem_fraction = float(np.clip((93.0 - min(minute, 92)) / 90.0, 0.04, 1.0))
+
+        eff_lam = max(0.04, lam * rem_fraction)
+        eff_mu = max(0.04, mu * rem_fraction)
+
+        # Valid Dixon-Coles rho parameter
+        rho = -0.065 if not is_live_scored else 0.0
+        min_rho = -min(1.0 / max(eff_lam, 0.5), 1.0 / max(eff_mu, 0.5)) * 0.75
         rho = max(rho, min_rho)
 
         goals = np.arange(self.MAX_GOALS_GRID)
-        pmf_h = poisson.pmf(goals, lam)
-        pmf_a = poisson.pmf(goals, mu)
-        matrix = np.outer(pmf_h, pmf_a)
+        pmf_h = poisson.pmf(goals, eff_lam)
+        pmf_a = poisson.pmf(goals, eff_mu)
+        rem_matrix = np.outer(pmf_h, pmf_a)
 
-        for x in (0, 1):
-            for y in (0, 1):
-                matrix[x, y] *= self._dixon_coles_tau(x, y, lam, mu, rho)
+        if rho != 0.0:
+            for x in (0, 1):
+                for y in (0, 1):
+                    rem_matrix[x, y] *= self._dixon_coles_tau(x, y, eff_lam, eff_mu, rho)
+        rem_matrix /= rem_matrix.sum()
 
-        matrix /= matrix.sum()
+        # Shift remaining goals matrix by current live score (cur_h, cur_a)
+        max_final = self.MAX_GOALS_GRID + max(cur_h, cur_a)
+        matrix = np.zeros((max_final, max_final), dtype=float)
+        for x in range(self.MAX_GOALS_GRID):
+            for y in range(self.MAX_GOALS_GRID):
+                matrix[cur_h + x, cur_a + y] += rem_matrix[x, y]
 
         p_home_dc = float(np.tril(matrix, -1).sum())
         p_draw_dc = float(np.trace(matrix))
         p_away_dc = float(np.triu(matrix, 1).sum())
 
-        # Logistic Elo / Points-per-game calibration blend (15%) to regularize tails
-        elo_h = match.home_stats.elo_rating if match.home_stats else 1500.0
-        elo_a = match.away_stats.elo_rating if match.away_stats else 1500.0
-        elo_diff = (elo_h + 55.0) - elo_a  # +55 Elo home advantage
-        p_home_elo = 1.0 / (1.0 + 10.0 ** (-elo_diff / 400.0))
-        # Partition non-draw mass proportionally with Elo prior
-        non_draw = max(1e-6, 1.0 - p_draw_dc)
-        p_home = 0.88 * p_home_dc + 0.12 * (non_draw * p_home_elo)
-        p_away = 0.88 * p_away_dc + 0.12 * (non_draw * (1.0 - p_home_elo))
-        p_draw = p_draw_dc
-        norm_1x2 = p_home + p_draw + p_away
-        p_home, p_draw, p_away = p_home / norm_1x2, p_draw / norm_1x2, p_away / norm_1x2
+        if is_live_scored or not has_independent_stats:
+            p_home, p_draw, p_away = p_home_dc, p_draw_dc, p_away_dc
+        else:
+            # Logistic Elo / Points-per-game calibration blend (12%) to regularize tails
+            elo_h = match.home_stats.elo_rating if match.home_stats else 1500.0
+            elo_a = match.away_stats.elo_rating if match.away_stats else 1500.0
+            elo_diff = (elo_h + 55.0) - elo_a
+            p_home_elo = 1.0 / (1.0 + 10.0 ** (-elo_diff / 400.0))
+            non_draw = max(1e-6, 1.0 - p_draw_dc)
+            p_home = 0.88 * p_home_dc + 0.12 * (non_draw * p_home_elo)
+            p_away = 0.88 * p_away_dc + 0.12 * (non_draw * (1.0 - p_home_elo))
+            p_draw = p_draw_dc
+            norm_1x2 = p_home + p_draw + p_away
+            p_home, p_draw, p_away = p_home / norm_1x2, p_draw / norm_1x2, p_away / norm_1x2
 
-        # Goal line probabilities directly from calibrated Dixon-Coles matrix
-        idx_sum = goals[:, None] + goals[None, :]
+        # Goal line probabilities directly from calibrated matrix
+        f_goals = np.arange(max_final)
+        idx_sum = f_goals[:, None] + f_goals[None, :]
         p_over_05 = float(matrix[idx_sum > 0].sum())
         p_over_15 = float(matrix[idx_sum > 1].sum())
         p_over_25 = float(matrix[idx_sum > 2].sum())
@@ -255,53 +305,60 @@ class QuantitativeEngine:
         p_btts_yes = float(matrix[1:, 1:].sum())
         p_btts_no = 1.0 - p_btts_yes
 
-        # First Team to Score (competing Poisson processes)
+        # First Team to Score
         p_no_goal = float(matrix[0, 0])
-        total_rate = lam + mu
-        p_first_home = (1.0 - p_no_goal) * (lam / total_rate)
-        p_first_away = (1.0 - p_no_goal) * (mu / total_rate)
+        total_rate = eff_lam + eff_mu
+        p_first_home = 1.0 if (cur_h > 0 and cur_a == 0) else ((1.0 - p_no_goal) * (eff_lam / total_rate))
+        p_first_away = 1.0 if (cur_a > 0 and cur_h == 0) else ((1.0 - p_no_goal) * (eff_mu / total_rate))
 
-        # Half-time / Second-half goal split (~44% 1st half, ~56% 2nd half empirical split)
-        p_fh_over_05 = 1.0 - math.exp(-0.44 * total_rate)
+        # Half-time / Second-half goal split
+        p_fh_over_05 = 1.0 if (cur_h + cur_a > 0) else (1.0 - math.exp(-0.44 * total_rate))
         p_sh_over_05 = 1.0 - math.exp(-0.56 * total_rate)
 
         # Reproducible 10,000-trial Gamma-Poisson Monte Carlo simulation
-        seed_bytes = hashlib.sha256(f"{match.match_id}:{lam:.4f}:{mu:.4f}".encode()).digest()
+        seed_bytes = hashlib.sha256(f"{match.match_id}:{eff_lam:.4f}:{eff_mu:.4f}:{cur_h}:{cur_a}".encode()).digest()
         seed_int = int.from_bytes(seed_bytes[:4], "little")
         rng = np.random.default_rng(seed_int)
         tempo = rng.gamma(shape=25.0, scale=1.0 / 25.0, size=10000)
-        sim_h = rng.poisson(lam * tempo)
-        sim_a = rng.poisson(mu * tempo)
+        sim_h = cur_h + rng.poisson(eff_lam * tempo)
+        sim_a = cur_a + rng.poisson(eff_mu * tempo)
         mc_home_win = float(np.mean(sim_h > sim_a))
         mc_over_25 = float(np.mean((sim_h + sim_a) > 2))
 
         # Exact score distribution (0..5 x 0..5)
         exact_scores: dict[str, float] = {}
         flat_scores: list[dict[str, Any]] = []
-        for i in range(6):
-            for j in range(6):
+        grid_bound = min(6, max_final)
+        for i in range(grid_bound):
+            for j in range(grid_bound):
                 prob = round(float(matrix[i, j]), 4)
                 key = f"{i}-{j}"
                 exact_scores[key] = prob
                 flat_scores.append({"score": key, "probability": prob})
         flat_scores.sort(key=lambda item: item["probability"], reverse=True)
 
-        # Confidence reflects sample adequacy, data quality & MC agreement
+        # Confidence strictly reflects whether independent verified team table stats exist
         sample_conf = 0.5 * (w_home + w_away)
-        quality_bonus = (
-            0.15
-            if match.provenance.quality_status == DataQualityStatus.VERIFIED
-            else (0.05 if match.provenance.quality_status == DataQualityStatus.PARTIAL else -0.10)
-        )
-        mc_agreement = 1.0 - min(0.25, abs(mc_home_win - p_home))
-        confidence = float(np.clip(0.45 + 0.35 * sample_conf + quality_bonus * mc_agreement, 0.30, 0.92))
+        if not has_independent_stats:
+            confidence = 0.46  # Honest below-threshold confidence when independent team stats missing
+        else:
+            quality_bonus = (
+                0.15
+                if match.provenance.quality_status == DataQualityStatus.VERIFIED
+                else (0.06 if match.provenance.quality_status == DataQualityStatus.PARTIAL else -0.10)
+            )
+            mc_agreement = 1.0 - min(0.25, abs(mc_home_win - p_home))
+            confidence = float(np.clip(0.48 + 0.34 * sample_conf + quality_bonus * mc_agreement, 0.30, 0.92))
+
+        exp_h_final = round(cur_h + eff_lam, 3) if is_live_scored else round(lam, 3)
+        exp_a_final = round(cur_a + eff_mu, 3) if is_live_scored else round(mu, 3)
 
         return MathematicalPrediction(
             match_id=match.match_id,
             sport=match.sport,
-            expected_home_score=round(lam, 3),
-            expected_away_score=round(mu, 3),
-            expected_total_score=round(lam + mu, 3),
+            expected_home_score=exp_h_final,
+            expected_away_score=exp_a_final,
+            expected_total_score=round(exp_h_final + exp_a_final, 3),
             p_home_win=round(p_home, 4),
             p_draw=round(p_draw, 4),
             p_away_win=round(p_away, 4),

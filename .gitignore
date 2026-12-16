@@ -26,11 +26,14 @@ build/
 data/local/
 logs/
 
-# Frontend / Node
+# Frontend / Node / Netlify
 node_modules/
 frontend/node_modules/
 frontend/dist/
 frontend/.vite/
+.netlify/
+.netlify
+
 
 # OS & IDE
 .DS_Store
