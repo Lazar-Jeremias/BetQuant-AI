@@ -1,0 +1,41 @@
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.backend
+    container_name: betquant-backend
+    restart: unless-stopped
+    environment:
+      - DATABASE_URL=postgresql+psycopg2://betquant:betquant_secret@postgres:5432/betquant
+      - SCHEDULER_AUTO_START=true
+      - EXECUTION_MODE=AUTONOMOUS_PAPER
+      - BOOKMAKER_TARGET_URL=https://www.betway.co.mz/?btag=P60801-PR1232-CM30410-TS196077
+    ports:
+      - "8000:8000"
+    depends_on:
+      - postgres
+
+  frontend:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.frontend
+    container_name: betquant-frontend
+    restart: unless-stopped
+    ports:
+      - "3000:80"
+    depends_on:
+      - backend
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: betquant-db
+    restart: unless-stopped
+    environment:
+      - POSTGRES_USER=betquant
+      - POSTGRES_PASSWORD=betquant_secret
+      - POSTGRES_DB=betquant
+    volumes:
+      - betquant_pgdata:/var/lib/postgresql/data
+
+volumes:
+  betquant_pgdata:
