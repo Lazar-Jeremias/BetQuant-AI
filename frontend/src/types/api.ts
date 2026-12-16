@@ -367,3 +367,33 @@ export interface BetwayCatalogResponse {
   events: BetwayCatalogEvent[];
 }
 
+export interface SmartTicketLeg {
+  match_id: string;
+  home_team: string;
+  away_team: string;
+  competition: string;
+  kickoff_utc: string;
+  market: string;
+  selection: string;
+  decimal_odds: number;
+  model_probability: number;
+  expected_value: number;
+  outcome_id: string | null;
+  deeplink_url: string;
+}
+
+export interface SmartCrossedTicket {
+  ticket_id: string;
+  title: string;
+  strategy: string;
+  legs_count: number;
+  combined_odds: number;
+  combined_probability: number;
+  combined_ev: number;
+  recommended_stake: number;
+  potential_return: number;
+  currency: string;
+  legs: SmartTicketLeg[];
+}
+
+

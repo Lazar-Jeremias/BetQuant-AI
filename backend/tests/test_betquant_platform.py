@@ -218,3 +218,8 @@ def test_fastapi_endpoints() -> None:
         assert bw.status_code == 200
         assert bw.json()["bookmaker_name"] == "Betway Moçambique"
 
+        st = client.get("/api/betway/smart-tickets")
+        assert st.status_code == 200
+        assert len(st.json()["tickets"]) == 3
+
+

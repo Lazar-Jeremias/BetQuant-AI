@@ -20,6 +20,8 @@ import type {
   FixtureItem,
   MathPrediction,
   PredictionReport,
+  SmartCrossedTicket,
+  SmartTicketLeg,
   ValueOpportunity,
 } from '../types/api';
 
@@ -816,3 +818,135 @@ export function standaloneGetAgents(): {
     })),
   };
 }
+
+export function buildCrossedTicketsFromEvents(
+  events: BetwayCatalogEvent[],
+  bankroll = 50000,
+  currency = 'MZN'
+): SmartCrossedTicket[] {
+  const preMatch = events.filter((e) => e.status !== 'LIVE');
+  const poolSource = preMatch.length >= 6 ? preMatch : events;
+
+  const candidates = poolSource
+    .map((ev) => {
+      const valid = ev.quotes.filter(
+        (q) => q.decimal_odds >= 1.18 && q.decimal_odds <= 4.8 && (q.model_probability ?? 0) > 0
+      );
+      if (valid.length === 0) return null;
+      const probQ = [...valid].sort(
+        (a, b) => (b.model_probability || 0) - (a.model_probability || 0)
+      )[0];
+      const evQ = [...valid].sort(
+        (a, b) => (b.expected_value ?? -1) - (a.expected_value ?? -1)
+      )[0];
+      return { ev, probQ, evQ };
+    })
+    .filter((x): x is NonNullable<typeof x> => x !== null);
+
+  const byProb = [...candidates].sort(
+    (a, b) => (b.probQ.model_probability || 0) - (a.probQ.model_probability || 0)
+  );
+  const byBalanced = [...candidates].sort((a, b) => {
+    const scoreA =
+      0.65 * (a.probQ.model_probability || 0) + 0.35 * Math.max(-0.2, a.evQ.expected_value || 0);
+    const scoreB =
+      0.65 * (b.probQ.model_probability || 0) + 0.35 * Math.max(-0.2, b.evQ.expected_value || 0);
+    return scoreB - scoreA;
+  });
+  const byEv = [...candidates].sort(
+    (a, b) => (b.evQ.expected_value ?? -1) - (a.evQ.expected_value ?? -1)
+  );
+
+  const makeTicket = (
+    ticketId: string,
+    title: string,
+    strategy: string,
+    pool: typeof candidates,
+    mode: 'probQ' | 'evQ',
+    stakePct: number,
+    exclude: Set<string>
+  ): SmartCrossedTicket => {
+    const chosen: Array<{ ev: BetwayCatalogEvent; q: BetwayQuoteOverlay }> = [];
+    for (const item of pool) {
+      if (exclude.has(item.ev.match_id) && pool.length > 5) continue;
+      chosen.push({ ev: item.ev, q: item[mode] });
+      if (chosen.length === 3) break;
+    }
+    if (chosen.length < 3) {
+      for (const item of pool) {
+        if (!chosen.some((c) => c.ev.match_id === item.ev.match_id)) {
+          chosen.push({ ev: item.ev, q: item[mode] });
+        }
+        if (chosen.length === 3) break;
+      }
+    }
+
+    let combOdds = 1;
+    let combProb = 1;
+    const legs: SmartTicketLeg[] = chosen.map(({ ev, q }) => {
+      const p = q.model_probability ?? q.implied_probability;
+      combOdds *= q.decimal_odds;
+      combProb *= p;
+      return {
+        match_id: ev.match_id,
+        home_team: ev.home_team,
+        away_team: ev.away_team,
+        competition: ev.competition,
+        kickoff_utc: ev.kickoff_utc,
+        market: q.market,
+        selection: q.selection,
+        decimal_odds: +q.decimal_odds.toFixed(2),
+        model_probability: +p.toFixed(4),
+        expected_value: +(q.expected_value ?? p * q.decimal_odds - 1).toFixed(4),
+        outcome_id: q.outcome_id,
+        deeplink_url: q.deeplink_url,
+      };
+    });
+
+    const stake = Math.max(100, Math.round(bankroll * stakePct));
+    return {
+      ticket_id: ticketId,
+      title,
+      strategy,
+      legs_count: legs.length,
+      combined_odds: +combOdds.toFixed(2),
+      combined_probability: +combProb.toFixed(4),
+      combined_ev: +(combProb * combOdds - 1).toFixed(4),
+      recommended_stake: stake,
+      potential_return: +(stake * combOdds).toFixed(2),
+      currency,
+      legs,
+    };
+  };
+
+  const t1 = makeTicket(
+    'TICKET_HIGH_PROB',
+    'Bilhete 1 — Maior Probabilidade (Conservador)',
+    'Cruza os 3 favoritos mais sólidos segundo a matriz Poisson/Dixon-Coles.',
+    byProb,
+    'probQ',
+    0.02,
+    new Set()
+  );
+  const t2 = makeTicket(
+    'TICKET_BALANCED_CROSS',
+    'Bilhete 2 — Cruzamento Equilibrado (Prob + Valor)',
+    'Cruza seleções independentes equilibrando probabilidade de acerto e retorno.',
+    byBalanced,
+    'probQ',
+    0.015,
+    new Set(t1.legs.slice(0, 2).map((l) => l.match_id))
+  );
+  const t3 = makeTicket(
+    'TICKET_MAX_EV',
+    'Bilhete 3 — Oportunidade Matemática (+EV Alpha)',
+    'Cruza as 3 odds da Betway MZ com melhor vantagem estatística (+EV).',
+    byEv,
+    'evQ',
+    0.01,
+    new Set(t2.legs.slice(0, 2).map((l) => l.match_id))
+  );
+
+  return [t1, t2, t3];
+}
+

@@ -7,10 +7,12 @@ import type {
   ExecutionOrder,
   FixtureItem,
   PredictionReport,
+  SmartCrossedTicket,
   ValueOpportunity,
 } from '../types/api';
 import {
   addLocalPaperOrder,
+  buildCrossedTicketsFromEvents,
   getStandaloneBetwayEvents,
   loadLocalOrders,
   saveLocalConfig,
@@ -51,6 +53,28 @@ export const api = {
       return await request<BetwayCatalogResponse>(`/api/betway/catalog${suffix}`);
     } catch {
       return standaloneGetBetwayCatalog(params);
+    }
+  },
+
+  getSmartCrossedTickets: async (): Promise<{
+    currency: string;
+    bankroll: number;
+    tickets: SmartCrossedTicket[];
+  }> => {
+    try {
+      return await request<{
+        currency: string;
+        bankroll: number;
+        tickets: SmartCrossedTicket[];
+      }>('/api/betway/smart-tickets');
+    } catch {
+      const evs = await getStandaloneBetwayEvents();
+      const cfg = saveLocalConfig({});
+      return {
+        currency: cfg.currency,
+        bankroll: cfg.current_bankroll,
+        tickets: buildCrossedTicketsFromEvents(evs, cfg.current_bankroll, cfg.currency),
+      };
     }
   },
 
