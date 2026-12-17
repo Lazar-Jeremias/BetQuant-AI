@@ -142,7 +142,37 @@ export interface AdminLogRecord {
   latencyMs?: number;
 }
 
+export interface DigestScheduleMatch {
+  matchId: string;
+  kickoffUtc: string;
+  kickoffLocal: string;
+  homeTeam: string;
+  awayTeam: string;
+  isLive: boolean;
+  liveScore: string;
+  liveState: string;
+  odds: {
+    home: number | null;
+    draw: number | null;
+    away: number | null;
+    dc1X: number | null;
+    dcX2: number | null;
+    bttsYes: number | null;
+  };
+}
+
+export interface DigestScheduleGroup {
+  country: string;
+  competition: string;
+  matchCount: number;
+  firstKickoffUtc: string;
+  matches: DigestScheduleMatch[];
+}
+
 export interface GeminiBackgroundDigest {
+  schedule_date?: string;
+  schedule_total_matches?: number;
+  daily_schedule?: DigestScheduleGroup[];
   generated_at: string;
   edition_label: string;
   model_used: string;

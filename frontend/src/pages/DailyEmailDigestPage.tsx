@@ -83,7 +83,6 @@ export const DailyEmailDigestPage: React.FC<Props> = ({
 
     return lines.join('\n');
   }, [top5, top10, target1000Tickets, safeTickets]);
-
   const handleCopy = async () => {
     await navigator.clipboard.writeText(plainEmailBody);
     setCopied(true);
@@ -165,6 +164,56 @@ export const DailyEmailDigestPage: React.FC<Props> = ({
           {plainEmailBody}
         </pre>
       </div>
+
+      {/* Calendário completo: todos os jogos do dia por campeonato, por hora */}
+      {geminiDigest?.daily_schedule && geminiDigest.daily_schedule.length > 0 && (
+        <div className="rounded-2xl border border-amber-500/30 bg-[#0d1323] p-5">
+          <h2 className="text-sm font-black text-amber-300">
+            Calendário Completo {geminiDigest.schedule_date} — {geminiDigest.schedule_total_matches} jogos
+          </h2>
+          <p className="mb-3 text-[11px] text-slate-400">
+            Por país/campeonato (sem misturar), ordenado por hora (Maputo). “—” = mercado não oferecido.
+          </p>
+          <div className="space-y-4">
+            {geminiDigest.daily_schedule.map((g) => (
+              <div key={`${g.country}|${g.competition}`}>
+                <div className="rounded-t-lg bg-slate-800 px-3 py-1.5 text-xs font-bold text-sky-300">
+                  {g.country} • {g.competition} <span className="text-slate-400">({g.matchCount})</span>
+                </div>
+                <table className="w-full text-left text-[11px] text-slate-200">
+                  <thead className="text-slate-500">
+                    <tr>
+                      <th className="px-2 py-1">Hora</th>
+                      <th className="px-2 py-1">Jogo</th>
+                      {['1', 'X', '2', '1X', 'X2', 'Ambas Sim'].map((h) => (
+                        <th key={h} className="px-2 py-1">{h}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {g.matches.map((m) => (
+                      <tr key={m.matchId} className="border-b border-slate-800">
+                        <td className="px-2 py-1 font-mono">{m.kickoffLocal.slice(11)}</td>
+                        <td className="px-2 py-1">
+                          {m.homeTeam} vs {m.awayTeam}
+                          {m.isLive && (
+                            <span className="ml-2 font-bold text-red-400">
+                              AO VIVO {m.liveScore} {m.liveState}
+                            </span>
+                          )}
+                        </td>
+                        {[m.odds.home, m.odds.draw, m.odds.away, m.odds.dc1X, m.odds.dcX2, m.odds.bttsYes].map((o, i) => (
+                          <td key={i} className="px-2 py-1 font-mono">{o != null ? o.toFixed(2) : '—'}</td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 };
