@@ -470,14 +470,23 @@ def render_markdown_and_html(digest: dict[str, Any]) -> tuple[str, str]:
 
     md_text = "\n".join(md_lines)
 
-    # Clean HTML Email
-    html_rows_t5 = "".join(
+    # Clean HTML Email with Top 10, Safe Crossed Tickets & 8 Multi-Tickets (20 MT -> >1,000 MT)
+    html_rows_t10 = "".join(
         f"<tr><td style='padding:8px;border-bottom:1px solid #1e293b;'><b>#{p['rank']} {p['homeTeam']} vs {p['awayTeam']}</b><br/><small style='color:#94a3b8;'>{p['country']} • {p['competition']}</small></td>"
         f"<td style='padding:8px;border-bottom:1px solid #1e293b;color:#10b981;font-weight:bold;'>{p['betOnLabel']}</td>"
         f"<td style='padding:8px;border-bottom:1px solid #1e293b;'><b>{p['probabilityPct']}%</b></td>"
         f"<td style='padding:8px;border-bottom:1px solid #1e293b;color:#f59e0b;font-weight:bold;'>{p['decimalOdds']:.2f}</td>"
         f"<td style='padding:8px;border-bottom:1px solid #1e293b;font-size:12px;'>{p['analysisSummary']} <a href='{p['deeplinkUrl']}' style='color:#38bdf8;'>Abrir Betway</a></td></tr>"
-        for p in digest["top5_picks"]
+        for p in digest["top10_picks"]
+    )
+
+    html_safe = "".join(
+        f"<div style='margin:10px 0;padding:12px;border:1px solid #38bdf8;border-radius:10px;background:#0f172a;'>"
+        f"<b style='color:#38bdf8;'>{tk['title']}</b> &mdash; Odd <b>{tk['combinedOdds']:.2f}x</b> (50 MT &rarr; <b>{round(50 * tk['combinedOdds'])} MT</b>)<br/>"
+        f"<span style='font-size:12px;color:#e2e8f0;'>"
+        + " + ".join(f"{lg['homeTeam']} vs {lg['awayTeam']}: <b>{lg['betOnLabel']}</b> (@{lg['decimalOdds']:.2f})" for lg in tk["legs"])
+        + "</span></div>"
+        for tk in digest["safe_crossed_tickets"]
     )
 
     html_tickets = "".join(
@@ -486,7 +495,7 @@ def render_markdown_and_html(digest: dict[str, Any]) -> tuple[str, str]:
         f"<div style='color:#10b981;font-weight:bold;margin-bottom:8px;'>Odd Total: {tk['combinedOdds']:.2f}x | Aposta: 20 MT &rarr; Retorno Potencial: {tk['expectedPayoutAt20Mt']:,} MT</div>"
         + "<ol style='margin:0;padding-left:20px;color:#e2e8f0;font-size:13px;'>"
         + "".join(
-            f"<li><b>{lg['homeTeam']} vs {lg['awayTeam']}</b> &rarr; <span style='color:#34d399;'>{lg['betOnLabel']}</span> ({lg['probabilityPct']}% @ <b>{lg['decimalOdds']:.2f}</b>)</li>"
+            f"<li><b>{lg['homeTeam']} vs {lg['awayTeam']}</b> &rarr; <span style='color:#34d399;'>{lg['betOnLabel']}</span> ({lg['probabilityPct']}% @ <b>{lg['decimalOdds']:.2f}</b>) &mdash; <a href='{lg['deeplinkUrl']}' style='color:#38bdf8;'>Betway</a></li>"
             for lg in tk["legs"]
         )
         + "</ol></div>"
@@ -496,18 +505,22 @@ def render_markdown_and_html(digest: dict[str, Any]) -> tuple[str, str]:
     html_text = f"""<!DOCTYPE html>
 <html>
 <body style="font-family:Arial,sans-serif;background:#060913;color:#f1f5f9;padding:20px;">
-  <div style="max-width:800px;margin:0 auto;background:#0d1323;padding:24px;border-radius:14px;border:1px solid #1e293b;">
-    <h2 style="color:#10b981;margin-top:0;">BetQuant AI — Lista de Apostas Betway Moçambique ({digest['edition_label']})</h2>
+  <div style="max-width:820px;margin:0 auto;background:#0d1323;padding:24px;border-radius:14px;border:1px solid #1e293b;">
+    <h2 style="color:#10b981;margin-top:0;">BetQuant AI &mdash; Lista de Apostas Betway Moçambique ({digest['edition_label']})</h2>
     <p style="font-size:13px;color:#cbd5e1;">{digest['executive_summary']}</p>
-    <h3 style="color:#38bdf8;">🏆 Top 5 Palpites Mais Prováveis do Dia</h3>
+    <p style="font-size:13px;"><a href="https://lazar-jeremias.github.io/BetQuant-AI/" style="background:#00a826;color:#ffffff;padding:8px 14px;border-radius:8px;text-decoration:none;font-weight:bold;">Abrir Plataforma BetQuant AI Ao Vivo</a></p>
+    <h3 style="color:#38bdf8;margin-top:20px;">Top 10 Palpites Estudados do Dia (Quem Ganha, Probabilidade e Resumo)</h3>
     <table style="width:100%;border-collapse:collapse;font-size:13px;text-align:left;">
       <thead><tr style="background:#1e293b;color:#94a3b8;">
-        <th style="padding:8px;">Jogo</th><th style="padding:8px;">Apostar Em</th><th style="padding:8px;">Prob.</th><th style="padding:8px;">Odd</th><th style="padding:8px;">Análise</th>
+        <th style="padding:8px;">Jogo</th><th style="padding:8px;">Apostar Em</th><th style="padding:8px;">Prob.</th><th style="padding:8px;">Odd</th><th style="padding:8px;">Resumo da Analise</th>
       </tr></thead>
-      <tbody>{html_rows_t5}</tbody>
+      <tbody>{html_rows_t10}</tbody>
     </table>
-    <h3 style="color:#10b981;margin-top:24px;">🔥 Múltiplas Cruzadas: 20 MT para Ganhar Acima de 1.000 MT (Teto Máx. 200 MT)</h3>
+    <h3 style="color:#38bdf8;margin-top:24px;">Bilhetes Curtos Mais Seguros (Cruzamento Top 5 Protegido)</h3>
+    {html_safe}
+    <h3 style="color:#10b981;margin-top:24px;">Multiplas Cruzadas: 20 MT para Ganhar Acima de 1.000 MT (Teto Maximo 200 MT)</h3>
     {html_tickets}
+    <p style="font-size:11px;color:#64748b;margin-top:20px;">Nota responsavel: Probabilidades matematicas baseadas nas cotações reais da Betway Moçambique; em futebol nenhum resultado e 100% garantido. Respeita sempre o limite maximo de 200 MT.</p>
   </div>
 </body>
 </html>"""
