@@ -62,6 +62,12 @@ async def get_betway_catalog(
     for r in rows:
         if r.status == "FINISHED":
             continue
+        if (
+            "esoccer" in (r.country or "").lower()
+            or "esoccer" in (r.competition or "").lower()
+            or "simulated" in (r.competition or "").lower()
+        ):
+            continue
         is_bw = r.match_id.startswith("betway-mz:")
         if is_bw:
             betway_direct_count += 1
