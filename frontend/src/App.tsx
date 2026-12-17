@@ -1,246 +1,195 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Activity,
-  Award,
-  Bot,
-  BrainCircuit,
-  Calculator,
-  Calendar,
-  CalendarDays,
-  FlaskConical,
-  LayoutDashboard,
-  Play,
+  ExternalLink,
+  Mail,
   Radio,
+  RefreshCw,
   Shield,
+  Swords,
   Ticket,
-  TrendingUp,
-  Wifi,
 } from 'lucide-react';
-import { MatchDetailModal } from './components/MatchDetailModal';
-import { AdminPanelPage } from './pages/AdminPanelPage';
-import { AgentControlPage } from './pages/AgentControlPage';
-import { BacktestPage } from './pages/BacktestPage';
-import { BetwaySportsbookPage } from './pages/BetwaySportsbookPage';
-import { FixturesPage } from './pages/FixturesPage';
-import { MathLabPage } from './pages/MathLabPage';
-import { OverviewPage } from './pages/OverviewPage';
-import { PerformancePage } from './pages/PerformancePage';
-import { PredictionsPage } from './pages/PredictionsPage';
-import { ValueBetwayPage } from './pages/ValueBetwayPage';
-import { api } from './services/apiClient';
-import type { DashboardOverview } from './types/api';
+import { CleanAdminLogsPage } from './pages/CleanAdminLogsPage';
+import { CrossedTicketsPage } from './pages/CrossedTicketsPage';
+import { DailyEmailDigestPage } from './pages/DailyEmailDigestPage';
+import { LiveWatchingsPage } from './pages/LiveWatchingsPage';
+import { TeamHistoryH2HPage } from './pages/TeamHistoryH2HPage';
+import {
+  BETWAY_AFFILIATE_BASE,
+  buildStudiedListsAndCrossedTickets,
+  fetchLatestGeminiDigest,
+  getAdminLogs,
+  syncLiveBetwayWatching,
+  type AdminLogRecord,
+  type GeminiBackgroundDigest,
+  type WatchedMatch,
+} from './services/onlineIntelligenceEngine';
 
-const NAV_ITEMS = [
-  { id: 'betway', label: '1. Betway MZ (Todos Jogos)', icon: Ticket },
-  { id: 'overview', label: '2. Overview Executivo', icon: LayoutDashboard },
-  { id: 'live', label: '3. Live Matches', icon: Radio },
-  { id: 'today', label: "4. Today's Fixtures", icon: Calendar },
-  { id: 'week', label: '5. Weekly Fixtures', icon: CalendarDays },
-  { id: 'predictions', label: '6. AI Predictions', icon: BrainCircuit },
-  { id: 'value', label: '7. Value & Odds Manual', icon: TrendingUp },
-  { id: 'math', label: '8. Mathematical Lab', icon: Calculator },
-  { id: 'performance', label: '9. Historical Auditor', icon: Award },
-  { id: 'backtest', label: '10. Simulation Lab', icon: FlaskConical },
-  { id: 'agents', label: '11. Agent Control (12)', icon: Bot },
-  { id: 'admin', label: '12. Admin Panel & Daemon', icon: Shield },
-];
+const TABS = [
+  { id: 'watchings', label: '1. Jogos & Ao Vivo', icon: Radio },
+  { id: 'tickets', label: '2. Bilhetes (20MT → +1000MT)', icon: Ticket },
+  { id: 'history', label: '3. Histórico Equipas (H2H)', icon: Swords },
+  { id: 'email', label: '4. Lista Email (3x/Dia)', icon: Mail },
+  { id: 'admin', label: '5. Admin & Logs', icon: Shield },
+] as const;
 
-const SIMPLE_NAV_IDS = new Set(['betway', 'overview', 'admin']);
+type TabId = (typeof TABS)[number]['id'];
 
 export const App: React.FC = () => {
-  const [activeTab, setActiveTab] = useState('betway');
-  const [simpleMode, setSimpleMode] = useState(true);
-  const [overview, setOverview] = useState<DashboardOverview | null>(null);
-  const [selectedMatchId, setSelectedMatchId] = useState<string | null>(null);
-  const [wsConnected, setWsConnected] = useState(false);
-  const [runningCycle, setRunningCycle] = useState(false);
+  const [activeTab, setActiveTab] = useState<TabId>('tickets');
+  const [matches, setMatches] = useState<WatchedMatch[]>([]);
+  const [logs, setLogs] = useState<AdminLogRecord[]>([]);
+  const [geminiDigest, setGeminiDigest] = useState<GeminiBackgroundDigest | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [lastSyncAt, setLastSyncAt] = useState<string | null>(null);
 
-  const refreshOverview = useCallback(async () => {
+  const [h2hPair, setH2hPair] = useState<{ home: string; away: string }>({
+    home: '',
+    away: '',
+  });
+
+  const refreshLiveOnlineData = useCallback(async () => {
+    setLoading(true);
     try {
-      const res = await api.getDashboard();
-      setOverview(res);
-      setRunningCycle(res.scheduler.is_running_cycle);
-    } catch {
-      // Backend still starting up
+      const [liveList, digest] = await Promise.all([
+        syncLiveBetwayWatching(),
+        fetchLatestGeminiDigest(),
+      ]);
+      setMatches(liveList);
+      if (digest) setGeminiDigest(digest);
+      setLogs(getAdminLogs());
+      setLastSyncAt(new Date().toISOString());
+    } finally {
+      setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    refreshOverview();
-    const timer = setInterval(refreshOverview, 20000);
+    refreshLiveOnlineData();
+    const timer = setInterval(refreshLiveOnlineData, 25000);
     return () => clearInterval(timer);
-  }, [refreshOverview]);
+  }, [refreshLiveOnlineData]);
 
-  useEffect(() => {
-    const proto = window.location.protocol === 'https:' ? 'wss' : 'ws';
-    const wsUrl = `${proto}://${window.location.host}/ws/live`;
-    let socket: WebSocket | null = null;
-    try {
-      socket = new WebSocket(wsUrl);
-      socket.onopen = () => setWsConnected(true);
-      socket.onclose = () => setWsConnected(false);
-      socket.onmessage = () => {
-        refreshOverview();
-      };
-    } catch {
-      setWsConnected(false);
-    }
-    return () => {
-      socket?.close();
-    };
-  }, [refreshOverview]);
+  const studied = useMemo(() => buildStudiedListsAndCrossedTickets(matches), [matches]);
 
-  const handleRunCycle = async () => {
-    setRunningCycle(true);
-    try {
-      await api.runAutonomousCycle();
-      await refreshOverview();
-    } finally {
-      setRunningCycle(false);
-    }
+  const handleInspectHistory = (home: string, away: string) => {
+    setH2hPair({ home, away });
+    setActiveTab('history');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const liveCount = matches.filter((m) => m.isLive).length;
+
   return (
-    <div className="flex min-h-screen bg-[#060913] text-slate-100">
-      {/* Sidebar Navigation */}
-      <aside className="hidden w-64 shrink-0 flex-col border-r border-slate-800/90 bg-[#090e1c] lg:flex">
-        <div className="border-b border-slate-800/90 px-5 py-5">
+    <div className="min-h-screen bg-[#060913] text-slate-100">
+      {/* Clean Friendly Top Navigation Bar */}
+      <header className="sticky top-0 z-40 border-b border-slate-800/90 bg-[#090e1c]/95 backdrop-blur">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-500 to-cyan-500 font-black text-slate-950">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-[#00a826] to-cyan-500 font-black text-white">
               BQ
             </div>
             <div>
-              <div className="text-sm font-extrabold tracking-wide text-white">BETQUANT AI</div>
-              <div className="text-[10px] font-medium text-emerald-400">
-                Mozambique Quant Intelligence
+              <div className="text-sm font-black tracking-wide text-white">
+                BETQUANT AI • MOÇAMBIQUE
+              </div>
+              <div className="text-[11px] font-medium text-emerald-400">
+                {matches.length} jogos reais Betway • {liveCount} AO VIVO • Teto Máx. 200 MT
               </div>
             </div>
           </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={refreshLiveOnlineData}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-bold text-slate-200 hover:bg-slate-800"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin text-emerald-400' : ''}`} />
+              Sync 25s
+            </button>
+            <a
+              href={BETWAY_AFFILIATE_BASE}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#00a826] px-3.5 py-1.5 text-xs font-extrabold text-white shadow hover:bg-[#00c42d]"
+            >
+              Abrir Betway MZ <ExternalLink className="h-3.5 w-3.5" />
+            </a>
+          </div>
         </div>
 
-        <div className="px-3 pt-3">
-          <button
-            onClick={() => setSimpleMode(!simpleMode)}
-            className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-[11px] font-bold text-cyan-300 hover:bg-slate-800"
-          >
-            {simpleMode ? 'Modo Simples Ativo (Ver Todos 12 Menus)' : 'Voltar ao Modo Simples (3 Menus)'}
-          </button>
-        </div>
-
-        <nav className="flex-1 space-y-1 p-3">
-          {NAV_ITEMS.filter((it) => !simpleMode || SIMPLE_NAV_IDS.has(it.id)).map((item) => {
-            const Icon = item.icon;
-            const active = activeTab === item.id;
+        {/* 5 Friendly Tabs */}
+        <div className="mx-auto flex max-w-7xl gap-1.5 overflow-x-auto px-4 pb-2.5">
+          {TABS.map((t) => {
+            const Icon = t.icon;
+            const active = activeTab === t.id;
             return (
               <button
-                key={item.id}
-                onClick={() => setActiveTab(item.id)}
-                className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-xs font-semibold transition ${
+                key={t.id}
+                onClick={() => setActiveTab(t.id)}
+                className={`inline-flex shrink-0 items-center gap-2 rounded-xl px-4 py-2 text-xs font-extrabold transition ${
                   active
-                    ? 'bg-gradient-to-r from-emerald-600/25 to-cyan-600/15 text-emerald-300 border border-emerald-500/30'
-                    : 'text-slate-400 hover:bg-slate-800/60 hover:text-slate-200'
+                    ? 'bg-[#00a826] text-white shadow-md shadow-emerald-600/20'
+                    : 'bg-[#0f172a] text-slate-300 hover:bg-slate-800 hover:text-white'
                 }`}
               >
-                <Icon className={`h-4 w-4 ${active ? 'text-emerald-400' : 'text-slate-500'}`} />
-                <span>{item.label}</span>
+                <Icon className="h-3.5 w-3.5" />
+                <span>{t.label}</span>
               </button>
             );
           })}
-        </nav>
-
-        <div className="border-t border-slate-800/90 p-4 text-[11px] text-slate-400">
-          <div className="flex items-center justify-between">
-            <span>Real-Time WS</span>
-            <span className={`inline-flex items-center gap-1 font-mono ${wsConnected ? 'text-emerald-400' : 'text-amber-400'}`}>
-              <Wifi className="h-3 w-3" /> {wsConnected ? 'LIVE' : 'POLLING'}
-            </span>
-          </div>
-          <div className="mt-1 flex items-center justify-between">
-            <span>Daemon Server</span>
-            <span className="font-mono text-cyan-300">
-              {overview?.scheduler.engine_state || 'INIT'}
-            </span>
-          </div>
         </div>
-      </aside>
+      </header>
 
-      {/* Main Content Area */}
-      <div className="flex flex-1 flex-col min-w-0">
-        {/* Top Telemetry Header */}
-        <header className="sticky top-0 z-30 flex flex-wrap items-center justify-between gap-3 border-b border-slate-800/90 bg-[#090e1c]/90 px-6 py-3.5 backdrop-blur">
-          <div className="flex flex-wrap items-center gap-2 lg:hidden">
-            <select
-              value={activeTab}
-              onChange={(e) => setActiveTab(e.target.value)}
-              className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white"
-            >
-              {NAV_ITEMS.map((n) => (
-                <option key={n.id} value={n.id}>
-                  {n.label}
-                </option>
-              ))}
-            </select>
-          </div>
+      {/* Main Content */}
+      <main className="mx-auto max-w-7xl p-4 sm:p-6">
+        {activeTab === 'watchings' && (
+          <LiveWatchingsPage
+            matches={matches}
+            loading={loading}
+            onRefresh={refreshLiveOnlineData}
+            onInspectHistory={handleInspectHistory}
+          />
+        )}
 
-          <div className="flex flex-wrap items-center gap-3 text-xs">
-            <span className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 px-3 py-1 font-mono text-slate-300">
-              <Activity className="h-3.5 w-3.5 text-emerald-400" />
-              Modo: <strong className="text-cyan-300">{overview?.kpis.bankroll.execution_mode || 'AUTONOMOUS_PAPER'}</strong>
-            </span>
-            {overview && (
-              <span className="rounded-lg border border-slate-800 bg-slate-900 px-3 py-1 font-mono text-slate-300">
-                Banca:{' '}
-                <strong className="text-emerald-400">
-                  {overview.kpis.bankroll.current_bankroll.toLocaleString()}{' '}
-                  {overview.kpis.bankroll.currency}
-                </strong>
-              </span>
-            )}
-          </div>
+        {activeTab === 'tickets' && (
+          <CrossedTicketsPage
+            top5={studied.top5}
+            top10={studied.top10}
+            safeTickets={studied.safeCrossedTickets}
+            target1000Tickets={studied.target1000Tickets}
+            onInspectHistory={handleInspectHistory}
+          />
+        )}
 
-          <button
-            onClick={handleRunCycle}
-            disabled={runningCycle}
-            className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-1.5 text-xs font-semibold text-white shadow hover:bg-emerald-500 disabled:opacity-50"
-          >
-            <Play className="h-3.5 w-3.5" />
-            {runningCycle ? 'Agentes em Execução...' : 'Executar Ciclo Autónomo'}
-          </button>
-        </header>
+        {activeTab === 'history' && (
+          <TeamHistoryH2HPage
+            matches={matches}
+            initialHome={h2hPair.home}
+            initialAway={h2hPair.away}
+          />
+        )}
 
-        {/* Page Body */}
-        <main className="flex-1 p-6">
-          {activeTab === 'betway' && (
-            <BetwaySportsbookPage onSelectMatch={setSelectedMatchId} />
-          )}
-          {activeTab === 'overview' && (
-            <OverviewPage data={overview} onNavigate={(tab) => setActiveTab(tab)} />
-          )}
-          {activeTab === 'live' && (
-            <FixturesPage initialWindow="live" onSelectMatch={setSelectedMatchId} />
-          )}
-          {activeTab === 'today' && (
-            <FixturesPage initialWindow="today" onSelectMatch={setSelectedMatchId} />
-          )}
-          {activeTab === 'week' && (
-            <FixturesPage initialWindow="week" onSelectMatch={setSelectedMatchId} />
-          )}
-          {activeTab === 'predictions' && (
-            <PredictionsPage onSelectMatch={setSelectedMatchId} />
-          )}
-          {activeTab === 'value' && (
-            <ValueBetwayPage onSelectMatch={setSelectedMatchId} />
-          )}
-          {activeTab === 'math' && <MathLabPage />}
-          {activeTab === 'performance' && <PerformancePage />}
-          {activeTab === 'backtest' && <BacktestPage />}
-          {activeTab === 'agents' && <AgentControlPage />}
-          {activeTab === 'admin' && <AdminPanelPage />}
-        </main>
-      </div>
+        {activeTab === 'email' && (
+          <DailyEmailDigestPage
+            top5={studied.top5}
+            top10={studied.top10}
+            target1000Tickets={studied.target1000Tickets}
+            safeTickets={studied.safeCrossedTickets}
+            geminiDigest={geminiDigest}
+          />
+        )}
 
-      {/* Deep 12-Agent Match Report Modal */}
-      <MatchDetailModal matchId={selectedMatchId} onClose={() => setSelectedMatchId(null)} />
+        {activeTab === 'admin' && (
+          <CleanAdminLogsPage
+            matches={matches}
+            logs={(logs.length > 0 ? logs : getAdminLogs())}
+            geminiDigest={geminiDigest}
+            loading={loading}
+            lastSyncAt={lastSyncAt}
+            onRefresh={refreshLiveOnlineData}
+          />
+        )}
+      </main>
     </div>
   );
 };

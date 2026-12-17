@@ -25,6 +25,7 @@ build/
 *.sqlite3
 data/local/
 logs/
+reports/
 
 # Frontend / Node / Netlify
 node_modules/
